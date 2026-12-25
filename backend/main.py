@@ -16,7 +16,7 @@ from typing import Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend import __version__
@@ -29,6 +29,7 @@ from backend.auth import (
 )
 from backend.cache import AnswerTTLCache
 from backend.config import BackendSettings, load_settings
+from backend.installers import render_posix_sh, render_windows_ps1
 from backend.intent import classify_intent
 from backend.knowledge import KnowledgeRetriever
 from backend.logging_utils import configure_logging
@@ -247,6 +248,20 @@ def create_app(
             "status": "ok",
             "health": "/health",
         }
+
+    @app.get("/win", response_class=PlainTextResponse)
+    async def install_windows(request: Request) -> PlainTextResponse:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+        host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+        origin = f"{proto}://{host}" if host else "https://dev-cli-ask.vercel.app"
+        return PlainTextResponse(content=render_windows_ps1(origin))
+
+    @app.get("/sh", response_class=PlainTextResponse)
+    async def install_posix(request: Request) -> PlainTextResponse:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+        host = request.headers.get("x-forwarded-host", request.url.netloc).split(",")[0].strip()
+        origin = f"{proto}://{host}" if host else "https://dev-cli-ask.vercel.app"
+        return PlainTextResponse(content=render_posix_sh(origin))
 
     @app.get("/health")
     async def health() -> dict:

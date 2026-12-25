@@ -164,8 +164,28 @@ def remove_local_app_data(config_dir: Path | None = None) -> None:
             pass
 
 
-def detect_install_method() -> Literal["pipx", "pip", "unknown"]:
-    """Best-effort detection of whether ask-cli was installed via pipx or pip."""
+def _get_managed_install_paths() -> tuple[Path, Path] | None:
+    """Return (install_dir, shim_path) if running from the /win or /sh installer venv."""
+    exe_path = Path(sys.executable).resolve()
+    exe_lower = str(exe_path).lower().replace("\\", "/")
+    if "/ask-cli/venv/" not in exe_lower:
+        return None
+    if sys.platform == "win32":
+        local_app = os.getenv("LOCALAPPDATA", "").strip()
+        if local_app:
+            install_dir = Path(local_app).resolve() / "ask-cli"
+            return install_dir, install_dir / "bin" / "ask.cmd"
+    else:
+        install_dir = (Path.home() / ".local" / "share" / "ask-cli").resolve()
+        return install_dir, (Path.home() / ".local" / "bin" / "ask").resolve()
+    return None
+
+
+def detect_install_method() -> Literal["managed_venv", "pipx", "pip", "unknown"]:
+    """Best-effort detection of whether ask-cli was installed via /win|/sh, pipx, or pip."""
+    if _get_managed_install_paths() is not None:
+        return "managed_venv"
+
     exe_lower = sys.executable.lower().replace("\\", "/")
     if "/pipx/venvs/ask-cli/" in exe_lower and shutil.which("pipx"):
         return "pipx"
@@ -202,13 +222,50 @@ def detect_install_method() -> Literal["pipx", "pip", "unknown"]:
     return "unknown"
 
 
-def run_package_uninstall(method: Literal["pipx", "pip", "unknown"]) -> tuple[bool, str]:
+def run_package_uninstall(
+    method: Literal["managed_venv", "pipx", "pip", "unknown"],
+) -> tuple[bool, str]:
     """Invoke the detected package manager to uninstall ask-cli.
 
-    On Windows, uninstalling the active pipx/pip executable from inside itself
-    can fail due to file locks on `ask.exe`, so spawn a detached cleanup command
-    after local files and tokens have already been removed.
+    On Windows, uninstalling the active executable from inside itself can fail
+    due to file locks on `ask.exe`, so spawn a detached cleanup command after
+    local files and tokens have already been removed.
     """
+    if method == "managed_venv":
+        paths = _get_managed_install_paths()
+        if paths is None:
+            return False, "Could not locate ASK CLI managed install directory."
+        install_dir, shim_path = paths
+        if sys.platform == "win32":
+            try:
+                flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+                    subprocess, "DETACHED_PROCESS", 0
+                )
+                shell_cmd = [
+                    "cmd.exe",
+                    "/c",
+                    f'timeout /t 1 /nobreak >nul & rmdir /s /q "{install_dir}"',
+                ]
+                subprocess.Popen(
+                    shell_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                    close_fds=True,
+                )
+                return True, f"Scheduled removal of {install_dir} right after this command exits."
+            except OSError as exc:
+                return False, f"Failed to remove {install_dir} ({exc}). Delete it manually."
+        try:
+            if shim_path.exists() or shim_path.is_symlink():
+                shim_path.unlink()
+            if install_dir.exists():
+                shutil.rmtree(install_dir)
+            return True, f"Removed ASK CLI from {install_dir}."
+        except OSError as exc:
+            return False, f"Failed to remove {install_dir} ({exc}). Delete it manually."
+
     if method == "pipx":
         cmd = ["pipx", "uninstall", "ask-cli"]
     elif method == "pip":

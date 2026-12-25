@@ -43,22 +43,23 @@ USER'S COMPUTER (Windows / Linux / macOS)
 
 ## Installation
 
-Recommended (isolated, no admin rights required):
+No `pipx`, no `git`, and no admin rights required. Uses only tools built into each OS (plus Python 3.11+):
 
-```bash
-pipx install ask-cli
+**Windows (PowerShell):**
+```powershell
+irm https://dev-cli-ask.vercel.app/win | iex
 ```
 
-From a local clone:
-
+**Linux / macOS:**
 ```bash
-pipx install .
+curl -sL https://dev-cli-ask.vercel.app/sh | sh
 ```
 
-Alternative if `pipx` is unavailable:
+Both installers create an isolated user-local virtual environment, install ASK CLI, pre-configure your backend URL, and add the `ask` command.
 
+*Alternative (using `pipx` if you prefer):*
 ```bash
-python -m pip install --user ask-cli
+pipx install git+https://github.com/Debanjan110d/Dev_cli-ask.git
 ```
 
 Verify installation:
