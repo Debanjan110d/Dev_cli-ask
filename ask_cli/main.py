@@ -1,58 +1,27 @@
-"""ASK CLI command-line interface.
-
-Designed for fast startup (lazy imports for Rich, HTTPX, and keyring) and
-minimal, readable terminal output.
+"""ASK CLI command-line interface (zero external dependencies, instant startup).
 
 Commands:
   ask "Your question here"
-  ask chat
-  ask login
+  ask --ai "Your question here"
+  ask chat [--ai]
+  ask login [--backend URL]
   ask logout
   ask uninstall
 """
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import shutil
 import sys
-from typing import Optional
-
-import typer
 
 from ask_cli import __version__
-
-app = typer.Typer(
-    name="ask",
-    help="Private AI-powered command-line assistant.",
-    add_completion=False,
-    no_args_is_help=True,
-)
 
 _SUBCOMMANDS = frozenset({"ask", "chat", "login", "logout", "uninstall"})
 _TOP_LEVEL_FLAGS = frozenset({"-h", "--help", "-v", "--version"})
 _MAX_CHAT_HISTORY_MESSAGES = 16
 _MAX_CHAT_HISTORY_CHARS = 24000
-
-
-def _version_callback(value: bool) -> None:
-    if value:
-        typer.echo(f"ASK CLI v{__version__}")
-        raise typer.Exit()
-
-
-@app.callback()
-def main_callback(
-    version: Optional[bool] = typer.Option(
-        None,
-        "--version",
-        "-v",
-        help="Show the ASK CLI version and exit.",
-        callback=_version_callback,
-        is_eager=True,
-    ),
-) -> None:
-    """ASK CLI — lightweight private AI assistant for your terminal."""
 
 
 def _handle_answer(
@@ -64,7 +33,6 @@ def _handle_answer(
     source: str | None = None,
     cached: bool = False,
 ) -> None:
-    """Display short answers in the terminal; auto-save long or complete-code answers."""
     from ask_cli.detector import detect_output_target
     from ask_cli.file_manager import FileSaveError, save_answer_file
     from ask_cli.renderer import render_answer, render_file_saved, render_warning
@@ -89,7 +57,7 @@ def _handle_answer(
         return
 
     if prefix:
-        typer.echo(prefix)
+        print(prefix)
     render_file_saved(
         saved.path,
         saved.format_label,
@@ -100,7 +68,6 @@ def _handle_answer(
 
 
 def _require_ready_session():
-    """Load config and valid non-expired token, or print a clear login hint."""
     from ask_cli.auth import load_token
     from ask_cli.config import load_config
     from ask_cli.renderer import render_error
@@ -109,91 +76,84 @@ def _require_ready_session():
         cfg = load_config()
     except ValueError as exc:
         render_error(str(exc))
-        raise typer.Exit(1)
+        raise SystemExit(1)
 
     if not cfg.backend_url:
         render_error("Backend URL is not configured yet. Run `ask login` first.")
-        raise typer.Exit(1)
+        raise SystemExit(1)
 
     cred = load_token()
     if cred is None:
         render_error("You are not logged in. Run `ask login` first.")
-        raise typer.Exit(1)
+        raise SystemExit(1)
     if cred.is_expired():
         render_error("Your session has expired. Run `ask login` to authenticate again.")
-        raise typer.Exit(1)
+        raise SystemExit(1)
     return cfg, cred
 
 
 def _trim_history(messages: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Keep interactive session context bounded without discarding the latest turn."""
     trimmed = messages[-_MAX_CHAT_HISTORY_MESSAGES:]
     while len(trimmed) > 1 and sum(len(m["content"]) for m in trimmed) > _MAX_CHAT_HISTORY_CHARS:
         trimmed = trimmed[2:] if len(trimmed) >= 3 else trimmed[1:]
     return trimmed
 
 
-@app.command(name="login", help="Authenticate with your private ASK CLI backend.")
-def login_command(
-    backend_url: Optional[str] = typer.Option(
-        None,
-        "--backend",
-        "-b",
-        help="Private HTTPS backend URL (saved for future commands).",
-    ),
-) -> None:
+def _confirm(prompt: str, default: bool = False) -> bool:
+    hint = " [Y/n]: " if default else " [y/N]: "
+    try:
+        reply = input(prompt + hint).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    if not reply:
+        return default
+    return reply in {"y", "yes"}
+
+
+def _cmd_login(backend_url: str | None) -> int:
     from ask_cli.auth import save_token
     from ask_cli.client import AskClient, ClientError
-    from ask_cli.config import load_config, save_config, validate_backend_url
+    from ask_cli.config import DEFAULT_BACKEND_URL, ClientConfig, load_config, save_config, validate_backend_url
     from ask_cli.renderer import render_error
 
     try:
         cfg = load_config()
     except ValueError:
-        from ask_cli.config import ClientConfig
-
         cfg = ClientConfig()
 
-    target_url = (backend_url or cfg.backend_url).strip()
-    if not target_url:
-        from ask_cli.config import DEFAULT_BACKEND_URL
-
-        target_url = DEFAULT_BACKEND_URL
-
+    target_url = (backend_url or cfg.backend_url or DEFAULT_BACKEND_URL).strip()
     try:
         validated_url = validate_backend_url(target_url)
     except ValueError as exc:
         render_error(str(exc))
-        raise typer.Exit(1)
+        return 1
 
     try:
         password = getpass.getpass("Access password: ")
     except (EOFError, KeyboardInterrupt):
-        typer.echo("\nLogin cancelled.")
-        raise typer.Exit(130)
+        print("\nLogin cancelled.")
+        return 130
 
     if not password:
         render_error("Password cannot be empty.")
-        raise typer.Exit(1)
+        return 1
 
     try:
         with AskClient(validated_url, timeout_seconds=cfg.request_timeout_seconds) as client:
             result = client.login(password)
     except ClientError as exc:
         render_error(exc.message)
-        raise typer.Exit(1)
+        return 1
 
     cfg.backend_url = validated_url
     save_config(cfg)
-    storage = save_token(result.access_token, expires_in=result.expires_in)
-
-    typer.echo("Login successful.")
-    if storage == "file":
-        typer.echo("Note: OS keyring unavailable; session token saved in a restricted local file.")
+    save_token(result.access_token, expires_in=result.expires_in)
+    print("Login successful.")
+    return 0
 
 
-@app.command(name="logout", help="Revoke and remove your local session token.")
-def logout_command() -> None:
+def _cmd_logout() -> int:
     from ask_cli.auth import clear_token, load_token
     from ask_cli.client import AskClient, ClientError
     from ask_cli.config import load_config
@@ -210,35 +170,27 @@ def logout_command() -> None:
             render_warning("Could not notify backend to revoke token; clearing local session anyway.")
 
     clear_token()
-    typer.echo("Logged out successfully.")
+    print("Logged out successfully.")
+    return 0
 
 
-@app.command(name="ask", help="Ask a single question directly from the terminal.")
-def ask_command(
-    question: list[str] = typer.Argument(..., help="Your question in natural language."),
-    force_ai: bool = typer.Option(
-        False,
-        "--ai",
-        help="Bypass Wikipedia/DuckDuckGo and TTL cache to request a fresh AI answer.",
-    ),
-) -> None:
+def _cmd_ask(question_parts: list[str], force_ai: bool) -> int:
     from ask_cli.client import AskClient, ClientError
-    from ask_cli.renderer import get_console, render_error
+    from ask_cli.renderer import render_error, thinking_status
 
-    prompt_text = " ".join(question).strip()
+    prompt_text = " ".join(question_parts).strip()
     if not prompt_text:
         render_error("Please provide a question.")
-        raise typer.Exit(1)
+        return 1
 
     cfg, cred = _require_ready_session()
-    console = get_console()
     try:
         with AskClient(cfg.backend_url, timeout_seconds=cfg.request_timeout_seconds) as client:
-            with console.status("Thinking...", spinner="dots"):
+            with thinking_status("Thinking..."):
                 result = client.ask(cred.token, question=prompt_text, force_ai=force_ai)
     except ClientError as exc:
         render_error(exc.message)
-        raise typer.Exit(1)
+        return 1
 
     _handle_answer(
         result.answer,
@@ -247,46 +199,37 @@ def ask_command(
         source=result.source or None,
         cached=result.cached,
     )
+    return 0
 
 
-@app.command(name="chat", help="Start a temporary interactive conversation session.")
-def chat_command(
-    force_ai: bool = typer.Option(
-        False,
-        "--ai",
-        help="Bypass non-AI knowledge retrieval for the opening question.",
-    ),
-) -> None:
+def _cmd_chat(force_ai: bool) -> int:
     from ask_cli.client import AskClient, ClientError
-    from ask_cli.renderer import get_console, render_error
+    from ask_cli.renderer import render_error, thinking_status
 
     cfg, cred = _require_ready_session()
-    console = get_console()
-
-    typer.echo("ASK CLI")
-    typer.echo("Private AI Assistant")
-    typer.echo("Type 'exit' or 'quit' to end the session (history is not saved).\n")
+    print("ASK CLI")
+    print("Private AI Assistant")
+    print("Type 'exit' or 'quit' to end the session (history is not saved).\n")
 
     history: list[dict[str, str]] = []
-    # Reuse a single pooled HTTP client for the entire chat session to skip TLS handshakes.
     with AskClient(cfg.backend_url, timeout_seconds=cfg.request_timeout_seconds) as client:
         while True:
             try:
                 user_input = input("You: ").strip()
             except (EOFError, KeyboardInterrupt):
-                typer.echo("\nSession ended.")
-                return
+                print("\nSession ended.")
+                return 0
 
             if not user_input:
                 continue
             if user_input.lower() in {"exit", "quit", ":q"}:
-                typer.echo("Session ended.")
-                return
+                print("Session ended.")
+                return 0
 
             history.append({"role": "user", "content": user_input})
             payload_history = _trim_history(history)
             try:
-                with console.status("Thinking...", spinner="dots"):
+                with thinking_status("Thinking..."):
                     result = client.ask(
                         cred.token,
                         messages=payload_history,
@@ -294,17 +237,17 @@ def chat_command(
                     )
             except KeyboardInterrupt:
                 history.pop()
-                typer.echo("\nRequest cancelled.")
+                print("\nRequest cancelled.")
                 continue
             except ClientError as exc:
                 history.pop()
                 render_error(exc.message)
                 if exc.status_code == 401:
-                    raise typer.Exit(1)
+                    return 1
                 continue
 
             history.append({"role": "assistant", "content": result.answer})
-            typer.echo("")
+            print()
             _handle_answer(
                 result.answer,
                 prefix="ASK:",
@@ -313,18 +256,10 @@ def chat_command(
                 source=result.source or None,
                 cached=result.cached,
             )
-            typer.echo("")
+            print()
 
 
-@app.command(name="uninstall", help="Safely remove verified generated files, local data, and ASK CLI.")
-def uninstall_command(
-    skip_package: bool = typer.Option(
-        False,
-        "--skip-package",
-        hidden=True,
-        help="Only remove verified generated files and local state (used for testing).",
-    ),
-) -> None:
+def _cmd_uninstall(skip_package: bool = False) -> int:
     from ask_cli.uninstall import (
         audit_manifest_files,
         delete_verified_files,
@@ -338,19 +273,19 @@ def uninstall_command(
     skipped = [item for item in audited if item.state in ("modified", "symlink", "invalid")]
 
     if to_delete:
-        typer.echo("Files generated by ASK CLI scheduled for deletion:")
+        print("Files generated by ASK CLI scheduled for deletion:")
         for item in to_delete:
-            typer.echo(f"  - {item.path_str}")
-        typer.echo("")
+            print(f"  - {item.path_str}")
+        print()
 
     if skipped:
-        typer.echo("Files that will NOT be deleted:")
+        print("Files that will NOT be deleted:")
         for item in skipped:
-            typer.echo(f"  - {item.path_str} ({item.reason})")
-        typer.echo("")
+            print(f"  - {item.path_str} ({item.reason})")
+        print()
 
     if not to_delete and not skipped:
-        typer.echo("No generated answer files are recorded in the local manifest.")
+        print("No generated answer files are recorded in the local manifest.")
 
     confirm_msg = (
         "Delete the verified files listed above, clear local credentials/config, and uninstall ASK CLI?"
@@ -358,43 +293,110 @@ def uninstall_command(
         else "Clear local credentials/config and uninstall ASK CLI?"
     )
     if to_delete:
-        typer.echo("Note: Deleted files cannot be recovered automatically.")
+        print("Note: Deleted files cannot be recovered automatically.")
 
-    if not typer.confirm(confirm_msg, default=False):
-        typer.echo("Uninstall cancelled.")
-        raise typer.Exit(0)
+    if not _confirm(confirm_msg, default=False):
+        print("Uninstall cancelled.")
+        return 0
 
     deleted, failed = delete_verified_files(to_delete)
     for path_str in deleted:
-        typer.echo(f"Deleted: {path_str}")
+        print(f"Deleted: {path_str}")
     for path_str, reason in failed:
-        typer.echo(f"Could not delete {path_str}: {reason}", err=True)
+        print(f"Could not delete {path_str}: {reason}", file=sys.stderr)
 
-    # Clear local credentials, config, and manifest before invoking the package manager.
     remove_local_app_data()
-    typer.echo("Local tokens, configuration, and manifest removed.")
+    print("Local tokens, configuration, and manifest removed.")
 
     if skip_package:
-        typer.echo("Cleanup complete.")
-        return
+        print("Cleanup complete.")
+        return 0
 
     method = detect_install_method()
     ok, message = run_package_uninstall(method)
-    typer.echo(message)
-    if not ok:
-        raise typer.Exit(1)
+    print(message)
+    return 0 if ok else 1
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ask",
+        description="Private AI-powered command-line assistant.",
+    )
+    parser.add_argument(
+        "-v",
+        "--version",
+        action="version",
+        version=f"ASK CLI v{__version__}",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    p_ask = sub.add_parser("ask", help="Ask a single question directly from the terminal.")
+    p_ask.add_argument(
+        "--ai",
+        action="store_true",
+        help="Bypass Wikipedia/DuckDuckGo and TTL cache to request a fresh AI answer.",
+    )
+    p_ask.add_argument("question", nargs="+", help="Your question in natural language.")
+
+    p_chat = sub.add_parser("chat", help="Start a temporary interactive conversation session.")
+    p_chat.add_argument(
+        "--ai",
+        action="store_true",
+        help="Bypass non-AI knowledge retrieval for the opening question.",
+    )
+
+    p_login = sub.add_parser("login", help="Authenticate with your private ASK CLI backend.")
+    p_login.add_argument(
+        "-b",
+        "--backend",
+        default=None,
+        help="Private HTTPS backend URL (defaults to saved or built-in backend).",
+    )
+
+    sub.add_parser("logout", help="Revoke and remove your local session token.")
+
+    p_uninstall = sub.add_parser(
+        "uninstall",
+        help="Safely remove verified generated files, local data, and ASK CLI.",
+    )
+    p_uninstall.add_argument("--skip-package", action="store_true", help=argparse.SUPPRESS)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if not raw_args:
+        _build_parser().print_help()
+        return 0
+
+    first = raw_args[0]
+    if first == "--ai" or (
+        first not in _SUBCOMMANDS and first not in _TOP_LEVEL_FLAGS and not first.startswith("-")
+    ):
+        raw_args = ["ask", *raw_args]
+
+    parser = _build_parser()
+    args = parser.parse_args(raw_args)
+
+    if args.command == "ask":
+        return _cmd_ask(args.question, force_ai=args.ai)
+    if args.command == "chat":
+        return _cmd_chat(force_ai=args.ai)
+    if args.command == "login":
+        return _cmd_login(args.backend)
+    if args.command == "logout":
+        return _cmd_logout()
+    if args.command == "uninstall":
+        return _cmd_uninstall(skip_package=args.skip_package)
+
+    parser.print_help()
+    return 0
 
 
 def cli() -> None:
-    """Entry point that allows `ask \"Your question\"` and `ask --ai \"...\"` alongside subcommands."""
-    argv = sys.argv[1:]
-    if argv:
-        first = argv[0]
-        if first == "--ai":
-            sys.argv = [sys.argv[0], "ask", *argv]
-        elif first not in _SUBCOMMANDS and first not in _TOP_LEVEL_FLAGS and not first.startswith("-"):
-            sys.argv = [sys.argv[0], "ask", *argv]
-    app()
+    raise SystemExit(main())
 
 
 if __name__ == "__main__":

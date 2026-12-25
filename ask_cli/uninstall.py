@@ -165,10 +165,11 @@ def remove_local_app_data(config_dir: Path | None = None) -> None:
 
 
 def _get_managed_install_paths() -> tuple[Path, Path] | None:
-    """Return (install_dir, shim_path) if running from the /win or /sh installer venv."""
-    exe_path = Path(sys.executable).resolve()
-    exe_lower = str(exe_path).lower().replace("\\", "/")
-    if "/ask-cli/venv/" not in exe_lower:
+    """Return (install_dir, shim_path) if running from the /win or /sh installer."""
+    pkg_dir = str(Path(__file__).resolve()).lower().replace("\\", "/")
+    exe_lower = str(Path(sys.executable).resolve()).lower().replace("\\", "/")
+    is_managed = "/ask-cli/app/ask_cli/" in pkg_dir or "/ask-cli/venv/" in exe_lower
+    if not is_managed:
         return None
     if sys.platform == "win32":
         local_app = os.getenv("LOCALAPPDATA", "").strip()

@@ -1,28 +1,27 @@
-"""Minimal Rich terminal rendering helpers (loaded lazily for fast startup)."""
+"""Lightweight zero-dependency terminal renderer (pure stdlib + optional ANSI)."""
 
 from __future__ import annotations
 
+import os
+import re
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
-from rich.console import Console
-from rich.markdown import Markdown
-
-_console: Console | None = None
-_err_console: Console | None = None
+_BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 
 
-def get_console() -> Console:
-    global _console
-    if _console is None:
-        _console = Console()
-    return _console
+def _supports_color(stream) -> bool:
+    if os.getenv("NO_COLOR"):
+        return False
+    return bool(hasattr(stream, "isatty") and stream.isatty())
 
 
-def get_err_console() -> Console:
-    global _err_console
-    if _err_console is None:
-        _err_console = Console(stderr=True)
-    return _err_console
+def _style(text: str, code: str, stream) -> str:
+    if not _supports_color(stream):
+        return text
+    return f"\033[{code}m{text}\033[0m"
 
 
 def _format_source_line(source: str | None, cached: bool = False) -> str | None:
@@ -32,6 +31,45 @@ def _format_source_line(source: str | None, cached: bool = False) -> str | None:
     return f"Source: {source}{suffix}"
 
 
+def _format_markdown_light(text: str, stream) -> str:
+    """Apply subtle ANSI styling for headings, bold, and code blocks when TTY."""
+    if not _supports_color(stream):
+        return text
+
+    out_lines: list[str] = []
+    in_code = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            out_lines.append(_style(line, "2", stream))
+            continue
+        if in_code:
+            out_lines.append(_style(line, "36", stream))
+            continue
+        if line.startswith("#"):
+            out_lines.append(_style(line.lstrip("# ").strip(), "1", stream))
+            continue
+        styled = _BOLD_RE.sub(lambda m: _style(m.group(1), "1", stream), line)
+        styled = _INLINE_CODE_RE.sub(lambda m: _style(m.group(1), "36", stream), styled)
+        out_lines.append(styled)
+    return "\n".join(out_lines)
+
+
+@contextmanager
+def thinking_status(message: str = "Thinking..."):
+    """Minimal transient status line on interactive TTYs (no spinner threads)."""
+    is_tty = _supports_color(sys.stderr)
+    if is_tty:
+        sys.stderr.write(f"{message}")
+        sys.stderr.flush()
+    try:
+        yield
+    finally:
+        if is_tty:
+            sys.stderr.write("\r" + " " * len(message) + "\r")
+            sys.stderr.flush()
+
+
 def render_answer(
     answer: str,
     *,
@@ -39,14 +77,13 @@ def render_answer(
     source: str | None = None,
     cached: bool = False,
 ) -> None:
-    """Render a short/medium Markdown answer cleanly in the terminal."""
-    console = get_console()
+    """Render a short/medium answer cleanly in the terminal."""
     if prefix:
-        console.print(f"[bold]{prefix}[/bold]")
-    console.print(Markdown(answer, code_theme="monokai"))
+        print(_style(prefix, "1", sys.stdout))
+    print(_format_markdown_light(answer, sys.stdout))
     source_line = _format_source_line(source, cached=cached)
     if source_line:
-        console.print(f"[dim]{source_line}[/dim]")
+        print(_style(source_line, "2", sys.stdout))
 
 
 def render_file_saved(
@@ -58,24 +95,23 @@ def render_file_saved(
     cached: bool = False,
 ) -> None:
     """Display the clean file-generation notification specified by ASK CLI."""
-    console = get_console()
     rel = f"./{path.name}"
-    console.print("Answer generated successfully.\n")
-    console.print(f"File: {rel}")
-    console.print(f"Format: {format_label}")
-    console.print(f"Characters: {char_count:,}")
+    print("Answer generated successfully.\n")
+    print(f"File: {rel}")
+    print(f"Format: {format_label}")
+    print(f"Characters: {char_count:,}")
     source_line = _format_source_line(source, cached=cached)
     if source_line:
-        console.print(f"[dim]{source_line}[/dim]")
+        print(_style(source_line, "2", sys.stdout))
 
 
 def render_error(message: str) -> None:
-    """Print an understandable error message to stderr without clutter."""
-    err = get_err_console()
-    err.print(f"[red]Error:[/red] {message}")
+    """Print an understandable error message to stderr."""
+    label = _style("Error:", "31", sys.stderr)
+    print(f"{label} {message}", file=sys.stderr)
 
 
 def render_warning(message: str) -> None:
-    """Print a concise warning message."""
-    err = get_err_console()
-    err.print(f"[yellow]Warning:[/yellow] {message}")
+    """Print a concise warning message to stderr."""
+    label = _style("Warning:", "33", sys.stderr)
+    print(f"{label} {message}", file=sys.stderr)
