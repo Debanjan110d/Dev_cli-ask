@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+
+# Environment & secrets — NEVER commit real keys or hashes
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Testing & tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Generated ASK CLI test output
+ask-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9].md
+ask-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9].txt
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

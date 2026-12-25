@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ask-cli"
+version = "1.0.0"
+description = "Lightweight private AI-powered command-line assistant with automatic Markdown and plain-text file generation."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    {name = "ASK CLI Owner"}
+]
+keywords = ["cli", "ai", "assistant", "terminal", "markdown"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "typer>=0.12,<1.0",
+    "rich>=13.7,<15.0",
+    "httpx>=0.27,<1.0",
+    "pydantic>=2.7,<3.0",
+    "keyring>=25.0,<26.0",
+]
+
+[project.optional-dependencies]
+backend = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+    "argon2-cffi>=23.1,<26.0",
+    "python-dotenv>=1.0,<2.0",
+]
+dev = [
+    "pytest>=8.0,<10.0",
+    "pytest-asyncio>=0.24,<2.0",
+    "fastapi>=0.115,<1.0",
+    "uvicorn>=0.30,<1.0",
+    "argon2-cffi>=23.1,<26.0",
+    "python-dotenv>=1.0,<2.0",
+]
+
+[project.scripts]
+ask = "ask_cli.main:cli"
+
+[tool.setuptools.packages.find]
+include = ["ask_cli*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"

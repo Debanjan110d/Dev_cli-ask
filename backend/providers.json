@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "last_verified": "2026-12-25",
+  "notes": "Editable free-tier provider registry. Quotas change frequently; check each provider's live dashboard before relying on fixed numbers. Paid-only or non-recurring trials are intentionally excluded.",
+  "system_prompt": "You are ASK CLI, a concise, accurate, technical command-line assistant. Give clear, well-structured Markdown answers. Preserve code indentation and include complete runnable code when asked for implementations. Do not fabricate facts or citations.",
+  "providers": [
+    {
+      "id": "gemini",
+      "display_name": "Google Gemini API",
+      "enabled": true,
+      "priority": 1,
+      "free_only": true,
+      "model": "gemini-2.5-flash",
+      "fallback_models": ["gemini-2.5-flash-lite"],
+      "env_key": "GEMINI_API_KEY",
+      "model_env": "GEMINI_MODEL",
+      "quota_reset": "Daily at midnight Pacific Time (PT)",
+      "limits_note": "Recurring free tier evaluated across RPM, TPM, and RPD per Google Cloud project (not per key). Exact live values vary by model/region; check Google AI Studio.",
+      "docs_url": "https://ai.google.dev/gemini-api/docs/rate-limits",
+      "privacy_note": "Free tier prompts and outputs may be reviewed and used by Google to improve products.",
+      "default_cooldown_daily_seconds": 3600,
+      "default_cooldown_minute_seconds": 60
+    },
+    {
+      "id": "groq",
+      "display_name": "Groq API",
+      "enabled": true,
+      "priority": 2,
+      "free_only": true,
+      "model": "openai/gpt-oss-120b",
+      "fallback_models": ["openai/gpt-oss-20b"],
+      "env_key": "GROQ_API_KEY",
+      "model_env": "GROQ_MODEL",
+      "quota_reset": "Rolling minute/daily windows (check console.groq.com)",
+      "limits_note": "Organization-wide free tier. Documented limits on core models (e.g. openai/gpt-oss-120b, openai/gpt-oss-20b): 10 RPM, 100 RPD, 8,000 TPM, 200,000 TPD. Verify live values in Groq Console.",
+      "docs_url": "https://console.groq.com/docs/rate-limits",
+      "privacy_note": "External API; prompts are processed according to Groq's privacy policy.",
+      "default_cooldown_daily_seconds": 3600,
+      "default_cooldown_minute_seconds": 60
+    },
+    {
+      "id": "openrouter",
+      "display_name": "OpenRouter (:free only)",
+      "enabled": true,
+      "priority": 3,
+      "free_only": true,
+      "model": "openrouter/free",
+      "fallback_models": [],
+      "env_key": "OPENROUTER_API_KEY",
+      "model_env": "OPENROUTER_MODEL",
+      "quota_reset": "Daily at 00:00 UTC",
+      "limits_note": "Only openrouter/free or model IDs ending in ':free' are allowed by the backend. Documented caps: 20 RPM and 50 RPD (1,000 RPD if account has $10+ lifetime credits). Failed requests count toward daily cap.",
+      "docs_url": "https://openrouter.ai/docs/api-reference/limits",
+      "privacy_note": "Prompts are routed through third-party upstream providers hosting the free model.",
+      "default_cooldown_daily_seconds": 3600,
+      "default_cooldown_minute_seconds": 60
+    },
+    {
+      "id": "cloudflare",
+      "display_name": "Cloudflare Workers AI",
+      "enabled": true,
+      "priority": 4,
+      "free_only": true,
+      "model": "@cf/meta/llama-3.1-8b-instruct",
+      "fallback_models": [],
+      "env_key": "CLOUDFLARE_API_TOKEN",
+      "account_env": "CLOUDFLARE_ACCOUNT_ID",
+      "model_env": "CLOUDFLARE_MODEL",
+      "quota_reset": "Daily at 00:00 UTC",
+      "limits_note": "10,000 free Neurons per day shared across models on the account. On the Workers Free plan, requests fail cleanly once the cap is reached rather than billing.",
+      "docs_url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+      "privacy_note": "External API; prompts are processed according to Cloudflare's privacy policy.",
+      "default_cooldown_daily_seconds": 3600,
+      "default_cooldown_minute_seconds": 60
+    }
+  ],
+  "excluded_candidates": [
+    {
+      "id": "mistral",
+      "reason": "Mistral's Free mode no longer provides direct API access (returns HTTP 402 without pay-as-you-go billing)."
+    },
+    {
+      "id": "sambanova",
+      "reason": "Free tier without a payment method is very small (20 RPM / 20 RPD / 200k TPD per model) and intended only for spot evaluation; intentionally omitted from default routing."
+    }
+  ]
+}
