@@ -222,14 +222,66 @@ def detect_install_method() -> Literal["managed_venv", "pipx", "pip", "unknown"]
     return "unknown"
 
 
+def _ps_quote(value: str) -> str:
+    """Single-quote a string safely for PowerShell."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _build_windows_managed_uninstall_script(install_dir: Path, shim_path: Path) -> str:
+    """Build a PowerShell script that waits for ask.exe exit, deletes files, and cleans PATH."""
+    bin_dir = str(shim_path.parent)
+    target_dir = str(install_dir)
+    q_target = _ps_quote(target_dir)
+    q_bin = _ps_quote(bin_dir)
+    return (
+        f"$target = {q_target}; "
+        f"$bin = {q_bin}; "
+        "for ($i = 0; $i -lt 8; $i++) { "
+        "  Start-Sleep -Seconds 1; "
+        "  if (-not (Test-Path -LiteralPath $target)) { break }; "
+        "  try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop; break } catch {} "
+        "}; "
+        "$p = [Environment]::GetEnvironmentVariable('Path', 'User'); "
+        "if ($p) { "
+        "  $clean = ($p -split ';' | Where-Object { $_ -and ($_.TrimEnd('\\') -ine $bin.TrimEnd('\\')) }) -join ';'; "
+        "  if ($clean -ne $p) { [Environment]::SetEnvironmentVariable('Path', $clean, 'User') } "
+        "}"
+    )
+
+
+def _spawn_windows_powershell_detached(script: str) -> None:
+    """Launch a hidden detached PowerShell command that survives parent process exit."""
+    flags = (
+        getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    )
+    subprocess.Popen(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
 def run_package_uninstall(
     method: Literal["managed_venv", "pipx", "pip", "unknown"],
 ) -> tuple[bool, str]:
     """Invoke the detected package manager to uninstall ask-cli.
 
     On Windows, uninstalling the active executable from inside itself can fail
-    due to file locks on `ask.exe`, so spawn a detached cleanup command after
-    local files and tokens have already been removed.
+    due to file locks on `ask.exe`, so spawn a detached PowerShell cleanup
+    command with retry after local files and tokens have already been removed.
     """
     if method == "managed_venv":
         paths = _get_managed_install_paths()
@@ -238,23 +290,14 @@ def run_package_uninstall(
         install_dir, shim_path = paths
         if sys.platform == "win32":
             try:
-                flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
-                    subprocess, "DETACHED_PROCESS", 0
+                _spawn_windows_powershell_detached(
+                    _build_windows_managed_uninstall_script(install_dir, shim_path)
                 )
-                shell_cmd = [
-                    "cmd.exe",
-                    "/c",
-                    f'timeout /t 1 /nobreak >nul & rmdir /s /q "{install_dir}"',
-                ]
-                subprocess.Popen(
-                    shell_cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=flags,
-                    close_fds=True,
+                return (
+                    True,
+                    f"Removing {install_dir} and cleaning user PATH right after this command exits "
+                    "(takes ~2 seconds; open a new terminal to verify `ask` is gone).",
                 )
-                return True, f"Scheduled removal of {install_dir} right after this command exits."
             except OSError as exc:
                 return False, f"Failed to remove {install_dir} ({exc}). Delete it manually."
         try:
@@ -278,23 +321,11 @@ def run_package_uninstall(
         )
 
     if sys.platform == "win32" and method == "pipx":
-        # Detach so the current `ask.exe` process exits before pipx deletes its venv.
         try:
-            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
-                subprocess, "DETACHED_PROCESS", 0
-            )
-            shell_cmd = ["cmd.exe", "/c", "timeout /t 1 /nobreak >nul & pipx uninstall ask-cli"]
-            subprocess.Popen(
-                shell_cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=flags,
-                close_fds=True,
-            )
+            _spawn_windows_powershell_detached("Start-Sleep -Seconds 2; pipx uninstall ask-cli")
             return (
                 True,
-                "Scheduled `pipx uninstall ask-cli` to finish right after this command exits.",
+                "Scheduled `pipx uninstall ask-cli` to finish ~2 seconds after this command exits.",
             )
         except OSError as exc:
             return (

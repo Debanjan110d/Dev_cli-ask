@@ -10,7 +10,7 @@ from ask_cli.auth import save_token
 from ask_cli.config import ClientConfig, get_config_dir, save_config
 from ask_cli.file_manager import save_answer_file
 from ask_cli.main import app
-from ask_cli.uninstall import audit_manifest_files
+from ask_cli.uninstall import _build_windows_managed_uninstall_script, audit_manifest_files
 
 runner = CliRunner()
 
@@ -64,3 +64,15 @@ def test_uninstall_deletes_only_verified_files_from_any_directory(
     assert not (isolated_cli_home / "credentials.json").exists()
     assert not (isolated_cli_home / "manifest.json").exists()
     assert not get_config_dir().exists()
+
+
+def test_windows_managed_uninstall_script_uses_powershell_retry_and_cleans_path():
+    script = _build_windows_managed_uninstall_script(
+        Path(r"C:\Users\o'brien\AppData\Local\ask-cli"),
+        Path(r"C:\Users\o'brien\AppData\Local\ask-cli\bin\ask.cmd"),
+    )
+    assert "timeout /t" not in script
+    assert "Start-Sleep -Seconds 1" in script
+    assert "Remove-Item -LiteralPath $target -Recurse -Force" in script
+    assert "SetEnvironmentVariable('Path'" in script
+    assert "o''brien" in script
