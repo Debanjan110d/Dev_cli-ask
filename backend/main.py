@@ -192,7 +192,7 @@ def create_app(
 
     @app.middleware("http")
     async def security_and_size_middleware(request: Request, call_next):
-        if app_settings.require_https and request.url.path != "/health":
+        if app_settings.require_https and request.url.path not in ("/", "/health"):
             proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
             if proto != "https":
                 return JSONResponse(
@@ -238,6 +238,15 @@ def create_app(
                 detail=str(exc),
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
+
+    @app.get("/")
+    async def root() -> dict:
+        return {
+            "service": "ASK CLI Backend",
+            "version": __version__,
+            "status": "ok",
+            "health": "/health",
+        }
 
     @app.get("/health")
     async def health() -> dict:
