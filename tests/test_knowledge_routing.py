@@ -46,7 +46,8 @@ def _login_headers(client: TestClient) -> dict[str, str]:
     "query,expected_intent",
     [
         ("What is dynamic programming?", QueryIntent.FACTUAL),
-        ("Who invented Python?", QueryIntent.FACTUAL),
+        ("Who was Ada Lovelace?", QueryIntent.FACTUAL),
+        ("Who invented Python?", QueryIntent.CUSTOM_IMPLEMENTATION),
         ("Define recursion", QueryIntent.FACTUAL),
         ("TCP", QueryIntent.FACTUAL),
         ("Write a Python program to implement merge sort", QueryIntent.CODING),
@@ -82,6 +83,22 @@ def test_active_conversation_always_classified_as_followup():
 def test_extract_subject_cleans_question_framing():
     assert extract_subject("What is dynamic programming?") == "dynamic programming"
     assert extract_subject("Define recursion please.") == "recursion"
+
+
+def test_specific_creator_and_multipart_question_routes_to_ai():
+    result = classify_intent([ChatMessage("user", "who made python and when?")])
+    assert result.allow_knowledge_lookup is False
+    assert result.intent == QueryIntent.CUSTOM_IMPLEMENTATION
+
+
+def test_single_word_subject_rejects_unrelated_multiword_proper_noun():
+    # "python" must NOT match "Monty Python".
+    score = compute_relevance_score(
+        "python",
+        "Monty Python",
+        "Monty Python were a British comedy troupe formed in 1969.",
+    )
+    assert score < 0.5
 
 
 # --- Relevance scoring & KnowledgeRetriever tests ---

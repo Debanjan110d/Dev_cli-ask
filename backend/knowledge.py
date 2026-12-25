@@ -89,6 +89,12 @@ def compute_relevance_score(
     if subject_norm and subject_norm == title_norm:
         return 1.0
 
+    # Reject a single-word query matching an unrelated multi-word proper noun
+    # (e.g. "python" -> "Monty Python"), while allowing parenthetical titles
+    # handled via Wikipedia search or explicit multi-word queries.
+    if len(query_tokens) == 1 and len(title_tokens) > 1 and "(" not in title:
+        return 0.35
+
     title_overlap = sum(_token_match_score(q, title_tokens) for q in query_tokens) / len(query_tokens)
     opening_overlap = sum(_token_match_score(q, opening_tokens) for q in query_tokens) / len(query_tokens)
 
@@ -224,7 +230,7 @@ class KnowledgeRetriever:
 
         search_data = await self._get_json(
             WIKIPEDIA_SEARCH_URL,
-            params={"q": subject, "limit": "3"},
+            params={"q": subject, "limit": "5"},
         )
         if not search_data:
             return None
@@ -233,7 +239,7 @@ class KnowledgeRetriever:
         if not isinstance(pages, list):
             return None
 
-        for page in pages[:3]:
+        for page in pages[:5]:
             if not isinstance(page, dict):
                 continue
             cand_title = str(page.get("title") or "").strip()

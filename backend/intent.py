@@ -108,9 +108,9 @@ _PROG_LANG_RE = re.compile(
 
 _FACTUAL_LEAD_RE = re.compile(
     r"^(?:what (?:is|are|was|were)\s+(?:a |an |the )?|"
-    r"who (?:is|are|was|were)\s+|"
-    r"when (?:did|was|were|is)\s+|"
-    r"where (?:is|are|was|were)\s+|"
+    r"who (?:is|are|was|were)\s+(?:a |an |the )?|"
+    r"when (?:did|was|were|is)\s+(?:a |an |the )?|"
+    r"where (?:is|are|was|were|did)\s+(?:a |an |the )?|"
     r"define\s+|"
     r"definition of\s+|"
     r"explain\s+(?:the concept of\s+)?|"
@@ -121,8 +121,15 @@ _FACTUAL_LEAD_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SPECIFIC_FACT_QUESTION_RE = re.compile(
+    r"^(?:who\s+(?:made|created|invented|built|developed|founded|discovered|wrote|designed)\b|"
+    r".*\band\s+(?:when|where|why|how)\b)",
+    re.IGNORECASE,
+)
+
 _SUBJECT_TRAILING_NOISE_RE = re.compile(
-    r"\s*(?:\b(?:in short|briefly|simply|in simple terms|in detail|please|overview|meaning)\b|[?!.]+)+\s*$",
+    r"\s*(?:\b(?:in short|briefly|simply|in simple terms|"
+    r"in detail|please|overview|meaning)\b|[?!.]+)+\s*$",
     re.IGNORECASE,
 )
 
@@ -180,6 +187,11 @@ def _score_signals(text: str) -> dict[QueryIntent, float]:
 
     if _COMPARISON_RE.search(text):
         scores[QueryIntent.COMPARISON] += 0.9
+
+    if _SPECIFIC_FACT_QUESTION_RE.search(text.strip()):
+        # Specific creator/multi-part questions ("who made X and when?") are
+        # answered much more accurately by AI than by generic topic summaries.
+        scores[QueryIntent.CUSTOM_IMPLEMENTATION] += 0.85
 
     if _FOLLOWUP_RE.search(text.strip()):
         scores[QueryIntent.CONVERSATIONAL_FOLLOWUP] += 0.8

@@ -168,6 +168,13 @@ class ProviderRouter:
             }
             if all(p._last_error_kind in quota_kinds for p in configured):
                 raise AllQuotasExhaustedError()
+            if all(p._last_error_kind == QuotaKind.AUTH_ERROR for p in configured):
+                raise RoutingError(
+                    "AI provider authentication failed on the backend. "
+                    "Verify the configured API key and service permissions.",
+                    status_code=503,
+                    error_code="provider_auth_error",
+                )
             raise RoutingError(
                 "All configured AI providers are temporarily unavailable. Please try again shortly.",
                 status_code=503,
@@ -237,6 +244,14 @@ class ProviderRouter:
         }
         if errors and all(e.quota_kind in quota_error_kinds for e in errors):
             raise AllQuotasExhaustedError()
+
+        if errors and all(e.quota_kind == QuotaKind.AUTH_ERROR for e in errors):
+            raise RoutingError(
+                "AI provider authentication failed on the backend. "
+                "Verify the configured API key and service permissions.",
+                status_code=503,
+                error_code="provider_auth_error",
+            )
 
         if any(e.quota_kind == QuotaKind.TIMEOUT for e in errors) and len(errors) == sum(
             1 for e in errors if e.quota_kind in {QuotaKind.TIMEOUT, *quota_error_kinds}
