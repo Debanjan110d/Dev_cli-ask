@@ -62,20 +62,22 @@ if (-not (Test-Path $VenvPy)) {{
 }}
 
 # Install ASK CLI straight from GitHub zip (no git required)
-& $VenvPy -m pip install --upgrade --quiet pip
+Write-Host 'Step 1/2: Upgrading pip...'
+& $VenvPy -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) {{ throw 'Failed to upgrade pip inside venv.' }}
-& $VenvPy -m pip install --upgrade --quiet $RepoZip
+Write-Host 'Step 2/2: Installing ASK CLI...'
+& $VenvPy -m pip install --upgrade $RepoZip
 if ($LASTEXITCODE -ne 0) {{ throw 'Failed to install ASK CLI.' }}
 
 # Create ask.cmd shim
 $ShimPath = Join-Path $BinDir 'ask.cmd'
 $AskExe   = Join-Path $VenvDir 'Scripts\\ask.exe'
-Set-Content -Path $ShimPath -Value "@echo off`r`n`"$AskExe`" %*`r`n" -Encoding ASCII
+[System.IO.File]::WriteAllText($ShimPath, "@echo off`r`n`"$AskExe`" %*`r`n", [System.Text.ASCIIEncoding]::new())
 
-# Pre-configure backend URL if not already configured
+# Pre-configure backend URL without UTF-8 BOM (compatible with Python json.loads)
 if (-not (Test-Path $ConfigFile)) {{
     $cfgJson = @{{ backend_url = $BackendUrl }} | ConvertTo-Json
-    Set-Content -Path $ConfigFile -Value $cfgJson -Encoding UTF8
+    [System.IO.File]::WriteAllText($ConfigFile, $cfgJson, [System.Text.UTF8Encoding]::new($false))
 }}
 
 # Add BinDir to User PATH (no admin required)
@@ -140,8 +142,10 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
   "$PY" -m venv "$VENV_DIR"
 fi
 
-"$VENV_DIR/bin/python" -m pip install --upgrade --quiet pip
-"$VENV_DIR/bin/python" -m pip install --upgrade --quiet "$REPO_ZIP"
+echo "Step 1/2: Upgrading pip..."
+"$VENV_DIR/bin/python" -m pip install --upgrade pip
+echo "Step 2/2: Installing ASK CLI..."
+"$VENV_DIR/bin/python" -m pip install --upgrade "$REPO_ZIP"
 
 cat > "$BIN_DIR/ask" <<EOF
 #!/usr/bin/env sh

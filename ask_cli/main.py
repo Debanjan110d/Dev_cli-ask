@@ -156,7 +156,9 @@ def login_command(
 
     target_url = (backend_url or cfg.backend_url).strip()
     if not target_url:
-        target_url = typer.prompt("Backend URL (e.g. https://your-backend.onrender.com)").strip()
+        from ask_cli.config import DEFAULT_BACKEND_URL
+
+        target_url = DEFAULT_BACKEND_URL
 
     try:
         validated_url = validate_backend_url(target_url)

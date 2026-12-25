@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 APP_NAME = "ask-cli"
+DEFAULT_BACKEND_URL = "https://dev-cli-ask.vercel.app"
 DEFAULT_MAX_TERMINAL_CHARS = 4000
 DEFAULT_MAX_TERMINAL_LINES = 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 75.0
@@ -90,7 +91,8 @@ def load_config() -> ClientConfig:
     data: dict = {}
     if path.is_file():
         try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
+            # utf-8-sig tolerates UTF-8 BOM written by Windows PowerShell 5.1 tools.
+            loaded = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(loaded, dict):
                 data = loaded
         except (OSError, ValueError):
