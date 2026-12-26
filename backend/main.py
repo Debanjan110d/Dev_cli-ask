@@ -29,7 +29,11 @@ from backend.auth import (
 )
 from backend.cache import AnswerTTLCache
 from backend.config import BackendSettings, load_settings
-from backend.installers import render_posix_sh, render_windows_ps1
+from backend.installers import (
+    build_client_zip_and_sha256,
+    render_posix_sh,
+    render_windows_ps1,
+)
 from backend.intent import classify_intent
 from backend.knowledge import KnowledgeRetriever
 from backend.logging_utils import configure_logging
@@ -263,6 +267,24 @@ def create_app(
         origin = f"{proto}://{host}" if host else "https://dev-cli-ask.vercel.app"
         return PlainTextResponse(content=render_posix_sh(origin))
 
+    @app.get("/artifact/ask-cli.zip")
+    async def artifact_zip() -> Response:
+        zip_bytes, digest, version = build_client_zip_and_sha256()
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="ask-cli-{version}.zip"',
+                "X-Content-SHA256": digest,
+                "X-Ask-CLI-Version": version,
+            },
+        )
+
+    @app.get("/artifact/ask-cli.sha256", response_class=PlainTextResponse)
+    async def artifact_sha256() -> PlainTextResponse:
+        _, digest, version = build_client_zip_and_sha256()
+        return PlainTextResponse(content=f"{digest}  ask-cli-{version}.zip\n")
+
     @app.get("/health")
     async def health() -> dict:
         configured_count = sum(1 for p in provider_router.providers if p.is_configured)
@@ -318,6 +340,19 @@ def create_app(
             "providers": statuses,
             "configured_count": sum(1 for s in statuses if s["configured"]),
             "ready_count": sum(1 for s in statuses if s["state"] == "ready"),
+        }
+
+    @app.get("/usage")
+    async def usage(_: TokenClaims = Depends(require_auth)) -> dict:
+        """Return honest quota visibility (never fabricates remaining quotas)."""
+        return {
+            "version": __version__,
+            "note": (
+                "Free AI providers generally do not expose live remaining quota counts via API. "
+                "Session request counts are in-memory estimates for the current backend instance."
+            ),
+            "cache": cache.stats(),
+            "providers": provider_router.get_usage_summary(),
         }
 
     @app.post("/ask", response_model=AskResponse)

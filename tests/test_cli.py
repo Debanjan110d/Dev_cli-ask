@@ -52,7 +52,7 @@ def test_cli_argv_routing_prepends_ask_subcommand(monkeypatch):
     # Confirm main() internally routes direct questions and --ai to `ask`.
     seen_force = []
 
-    def fake_cmd_ask(parts, force_ai):
+    def fake_cmd_ask(parts, *, force_ai=False, force_save=False, no_save=False):
         seen_force.append((parts, force_ai))
         return 0
 
@@ -118,7 +118,8 @@ def test_login_ask_short_long_and_logout(isolated_cli_home: Path, tmp_path: Path
         assert code == 0
         assert "Answer generated successfully." in out
         assert "Format: Plain text" in out
-        assert f"Characters: {len(long_text):,}" in out
+        assert f"Size: {len(long_text):,} characters" in out
+        assert "Saved to:" in out
         assert "Source: Gemini" in out
         saved_files = list(work_dir.glob("ask-*.txt"))
         assert len(saved_files) == 1

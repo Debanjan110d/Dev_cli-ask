@@ -94,12 +94,11 @@ def render_file_saved(
     source: str | None = None,
     cached: bool = False,
 ) -> None:
-    """Display the clean file-generation notification specified by ASK CLI."""
-    rel = f"./{path.name}"
+    """Display the clean v2 file-generation notification with full saved path."""
     print("Answer generated successfully.\n")
-    print(f"File: {rel}")
+    print(f"Saved to: {path.resolve()}")
     print(f"Format: {format_label}")
-    print(f"Characters: {char_count:,}")
+    print(f"Size: {char_count:,} characters")
     source_line = _format_source_line(source, cached=cached)
     if source_line:
         print(_style(source_line, "2", sys.stdout))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ask-cli"
-version = "1.0.0"
+version = "2.0.0"
 description = "Lightweight private AI-powered command-line assistant with automatic Markdown and plain-text file generation."
 readme = "README.md"
 license = "MIT"

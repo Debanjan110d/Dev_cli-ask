@@ -19,11 +19,14 @@ class QueryIntent(str, Enum):
     """Supported routing intents for incoming ASK CLI queries."""
 
     FACTUAL = "factual"
+    CONCEPTUAL_EXPLANATION = "conceptual_explanation"
     CODING = "coding"
     DEBUGGING = "debugging"
     CUSTOM_IMPLEMENTATION = "custom_implementation"
     COMPARISON = "comparison"
     CONVERSATIONAL_FOLLOWUP = "conversational_followup"
+    CURRENT_INFORMATION = "current_information"
+    CALCULATION_UTILITY = "calculation_utility"
 
 
 @dataclass(frozen=True)
@@ -37,7 +40,7 @@ class IntentClassification:
 
     @property
     def allow_knowledge_lookup(self) -> bool:
-        return self.intent == QueryIntent.FACTUAL
+        return self.intent in (QueryIntent.FACTUAL, QueryIntent.CONCEPTUAL_EXPLANATION)
 
     @property
     def cacheable(self) -> bool:
@@ -106,6 +109,24 @@ _PROG_LANG_RE = re.compile(
     re.IGNORECASE,
 )
 
+_CURRENT_INFO_RE = re.compile(
+    r"\b(?:today|yesterday|tomorrow|tonight|right now|currently|latest|newest|recent|"
+    r"this (?:week|month|year)|breaking news|weather in|stock price|price of|"
+    r"exchange rate|score of|who won|current (?:president|ceo|prime minister|version)|"
+    r"202[6-9]\s+news|as of now)\b",
+    re.IGNORECASE,
+)
+
+_CALC_UTILITY_RE = re.compile(
+    r"^(?:(?:what is|calculate|compute|evaluate)\s+)?[\d\s().,+\-*/%^]+(?:\?|\s*=\s*)?$",
+    re.IGNORECASE,
+)
+
+_CONCEPT_LEAD_RE = re.compile(
+    r"^(?:explain\s+(?:the concept of\s+)?|how does\s+.+\s+work|overview of\s+)",
+    re.IGNORECASE,
+)
+
 _FACTUAL_LEAD_RE = re.compile(
     r"^(?:what (?:is|are|was|were)\s+(?:a |an |the )?|"
     r"who (?:is|are|was|were)\s+(?:a |an |the )?|"
@@ -154,17 +175,28 @@ def _score_signals(text: str) -> dict[QueryIntent, float]:
     """Compute weighted intent evidence across structural and semantic cues."""
     scores: dict[QueryIntent, float] = {
         QueryIntent.FACTUAL: 0.0,
+        QueryIntent.CONCEPTUAL_EXPLANATION: 0.0,
         QueryIntent.CODING: 0.0,
         QueryIntent.DEBUGGING: 0.0,
         QueryIntent.CUSTOM_IMPLEMENTATION: 0.0,
         QueryIntent.COMPARISON: 0.0,
         QueryIntent.CONVERSATIONAL_FOLLOWUP: 0.0,
+        QueryIntent.CURRENT_INFORMATION: 0.0,
+        QueryIntent.CALCULATION_UTILITY: 0.0,
     }
 
     has_code_fence = bool(_CODE_FENCE_RE.search(text))
     has_stack_trace = bool(_STACK_TRACE_RE.search(text))
     has_inline_code = bool(_INLINE_CODE_RE.search(text))
     has_multiline_code = len(text.splitlines()) >= 3 and bool(_MULTILINE_CODE_RE.search(text))
+
+    # Pure arithmetic expression -> calculation utility (never needs Wikipedia).
+    if any(ch.isdigit() for ch in text) and any(op in text for op in "+-*/%^") and _CALC_UTILITY_RE.match(text.strip()):
+        scores[QueryIntent.CALCULATION_UTILITY] += 1.0
+
+    # Time-sensitive / current-information queries must not return stale encyclopedia summaries.
+    if _CURRENT_INFO_RE.search(text):
+        scores[QueryIntent.CURRENT_INFORMATION] += 0.95
 
     if has_stack_trace:
         scores[QueryIntent.DEBUGGING] += 1.0
@@ -196,35 +228,48 @@ def _score_signals(text: str) -> dict[QueryIntent, float]:
     if _FOLLOWUP_RE.search(text.strip()):
         scores[QueryIntent.CONVERSATIONAL_FOLLOWUP] += 0.8
 
-    # Factual evidence only builds strongly when the query is concise and
-    # framed around defining/explaining a topic rather than asking to build/debug.
+    # Distinguish conceptual explanations from pure factual definitions.
     word_count = len(text.split())
-    if _FACTUAL_LEAD_RE.search(text.strip()):
+    stripped_text = text.strip()
+    if (
+        _CONCEPT_LEAD_RE.search(stripped_text)
+        and not _CUSTOM_IMPL_RE.search(text)
+        and not _FOLLOWUP_RE.search(stripped_text)
+    ):
+        scores[QueryIntent.CONCEPTUAL_EXPLANATION] += 0.82
+        scores[QueryIntent.FACTUAL] += 0.75
+    elif _FACTUAL_LEAD_RE.search(stripped_text):
         scores[QueryIntent.FACTUAL] += 0.8
     elif 1 <= word_count <= 5 and not has_code_fence and not has_inline_code and not has_stack_trace:
         scores[QueryIntent.FACTUAL] += 0.65
 
-    if _HOW_TO_RE.search(text.strip()):
+    if _HOW_TO_RE.search(stripped_text):
         scores[QueryIntent.CUSTOM_IMPLEMENTATION] += 0.65
         scores[QueryIntent.FACTUAL] -= 0.4
+        scores[QueryIntent.CONCEPTUAL_EXPLANATION] -= 0.4
 
     if _OPINION_OR_PERSONAL_RE.search(text):
         scores[QueryIntent.CUSTOM_IMPLEMENTATION] += 0.6
         scores[QueryIntent.FACTUAL] -= 0.5
+        scores[QueryIntent.CONCEPTUAL_EXPLANATION] -= 0.5
 
     if word_count > 22:
         # Long natural-language questions are rarely answered well by a short wiki summary.
         scores[QueryIntent.FACTUAL] -= 0.35
+        scores[QueryIntent.CONCEPTUAL_EXPLANATION] -= 0.35
 
-    # Mixed-intent safeguard: explicit code/debug/custom cues suppress factual routing.
+    # Mixed-intent safeguard: explicit code/debug/custom/current/calc cues suppress knowledge routing.
     non_factual_peak = max(
         scores[QueryIntent.CODING],
         scores[QueryIntent.DEBUGGING],
         scores[QueryIntent.CUSTOM_IMPLEMENTATION],
         scores[QueryIntent.COMPARISON],
+        scores[QueryIntent.CURRENT_INFORMATION],
+        scores[QueryIntent.CALCULATION_UTILITY],
     )
     if non_factual_peak >= 0.6:
         scores[QueryIntent.FACTUAL] = 0.0
+        scores[QueryIntent.CONCEPTUAL_EXPLANATION] = 0.0
 
     return scores
 
@@ -256,11 +301,14 @@ def classify_intent(messages: list[ChatMessage]) -> IntentClassification:
 
     # Precedence order breaks ties conservatively toward AI when quality could suffer.
     precedence = (
+        QueryIntent.CALCULATION_UTILITY,
         QueryIntent.DEBUGGING,
         QueryIntent.CODING,
         QueryIntent.CUSTOM_IMPLEMENTATION,
+        QueryIntent.CURRENT_INFORMATION,
         QueryIntent.COMPARISON,
         QueryIntent.CONVERSATIONAL_FOLLOWUP,
+        QueryIntent.CONCEPTUAL_EXPLANATION,
         QueryIntent.FACTUAL,
     )
     best_intent = QueryIntent.CUSTOM_IMPLEMENTATION
@@ -279,11 +327,14 @@ def classify_intent(messages: list[ChatMessage]) -> IntentClassification:
         )
 
     reason_map = {
+        QueryIntent.CALCULATION_UTILITY: "calculation_utility_request",
         QueryIntent.DEBUGGING: "error_or_debug_request",
         QueryIntent.CODING: "code_generation_request",
         QueryIntent.CUSTOM_IMPLEMENTATION: "custom_or_howto_request",
+        QueryIntent.CURRENT_INFORMATION: "current_information_request",
         QueryIntent.COMPARISON: "comparison_request",
         QueryIntent.CONVERSATIONAL_FOLLOWUP: "standalone_followup_phrasing",
+        QueryIntent.CONCEPTUAL_EXPLANATION: "conceptual_explanation_lookup",
         QueryIntent.FACTUAL: "factual_concept_lookup",
     }
     confidence = round(min(1.0, max(0.0, best_score)), 2)

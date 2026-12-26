@@ -31,7 +31,9 @@ def test_windows_and_posix_installer_endpoints(backend_settings):
         assert win.status_code == 200
         assert "text/plain" in win.headers["content-type"]
         assert "https://dev-cli-ask.vercel.app" in win.text
-        assert "archive/refs/heads/main.zip" in win.text
+        assert "/artifact/ask-cli.zip" in win.text
+        assert "/artifact/ask-cli.sha256" in win.text
+        assert "SHA256" in win.text
         assert "pip install" not in win.text
         assert "AIzaSy" not in win.text
         assert "pro1bro1" not in win.text
@@ -47,7 +49,8 @@ def test_windows_and_posix_installer_endpoints(backend_settings):
         assert "text/plain" in sh.headers["content-type"]
         assert sh.text.startswith("#!/usr/bin/env sh")
         assert "https://dev-cli-ask.vercel.app" in sh.text
-        assert "archive/refs/heads/main.zip" in sh.text
+        assert "/artifact/ask-cli.zip" in sh.text
+        assert "/artifact/ask-cli.sha256" in sh.text
         assert "pip install" not in sh.text
         assert "AIzaSy" not in sh.text
         assert "pro1bro1" not in sh.text

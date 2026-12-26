@@ -121,6 +121,29 @@ class ProviderRouter:
         self.providers = providers
         self.system_prompt = system_prompt.strip()
         self.max_transient_retries = max(0, min(max_transient_retries, 2))
+        self._request_counts: dict[str, int] = {}
+
+    def get_usage_summary(self) -> list[dict]:
+        """Return honest per-provider usage info (estimated session count + documented limit notes).
+
+        Never fabricates remaining quotas when providers do not expose live quota APIs.
+        """
+        summary: list[dict] = []
+        for p in self.providers:
+            summary.append(
+                {
+                    "id": p.id,
+                    "display_name": p.spec.display_name,
+                    "configured": p.is_configured,
+                    "free_only": True,
+                    "quota_visibility": "unknown",
+                    "session_requests_estimated": self._request_counts.get(p.id, 0),
+                    "quota_reset": p.spec.quota_reset,
+                    "limits_note": p.spec.limits_note,
+                    "docs_url": p.spec.docs_url,
+                }
+            )
+        return summary
 
     def get_status(self) -> list[dict]:
         """Return safe status entries for all known providers (never includes secrets)."""
@@ -196,6 +219,7 @@ class ProviderRouter:
                             prepared_messages, model_override=model_name
                         )
                         provider.clear_error()
+                        self._request_counts[provider.id] = self._request_counts.get(provider.id, 0) + 1
                         logger.info(
                             "Answered via provider=%s model=%s latency_ms=%d",
                             result.provider_id,
@@ -213,9 +237,22 @@ class ProviderRouter:
                             err.status_code,
                         )
                         if err.quota_kind == QuotaKind.BAD_REQUEST:
-                            # Do not retry malformed request on the same model.
-                            break
-                        if err.quota_kind in (QuotaKind.AUTH_ERROR, QuotaKind.PAYMENT_REQUIRED):
+                            # Do not retry or fall back blindly on malformed/oversized requests.
+                            raise RoutingError(
+                                err.message,
+                                status_code=400,
+                                error_code="bad_request",
+                            ) from err
+                        if err.quota_kind == QuotaKind.AUTH_ERROR:
+                            # Permanent configuration/auth error — stop instead of blindly falling back.
+                            self._apply_cooldown(provider, err)
+                            raise RoutingError(
+                                "AI provider authentication failed on the backend. "
+                                "Verify the configured API key and service permissions.",
+                                status_code=503,
+                                error_code="provider_auth_error",
+                            ) from err
+                        if err.quota_kind == QuotaKind.PAYMENT_REQUIRED:
                             self._apply_cooldown(provider, err)
                             provider_quota_failed = True
                             break

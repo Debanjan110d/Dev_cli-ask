@@ -223,6 +223,54 @@ class AskClient:
                 status_code=status_code,
             )
 
+    def providers_status(self, token: str) -> dict:
+        status_code, body = self._request(
+            "GET", "/providers/status", token=token, retry_transient=False
+        )
+        if status_code == 401:
+            raise ClientError(
+                _extract_error_detail(
+                    body, "Your session has expired or is invalid. Please run `ask login`."
+                ),
+                status_code=401,
+            )
+        if status_code != 200:
+            raise ClientError(
+                _extract_error_detail(body, "Failed to retrieve provider status."),
+                status_code=status_code,
+            )
+        try:
+            data = json.loads(body)
+        except ValueError as exc:
+            raise ClientError("Backend returned invalid JSON on /providers/status.") from exc
+        if not isinstance(data, dict):
+            raise ClientError("Unexpected /providers/status payload.")
+        return data
+
+    def usage(self, token: str) -> dict:
+        status_code, body = self._request(
+            "GET", "/usage", token=token, retry_transient=False
+        )
+        if status_code == 401:
+            raise ClientError(
+                _extract_error_detail(
+                    body, "Your session has expired or is invalid. Please run `ask login`."
+                ),
+                status_code=401,
+            )
+        if status_code != 200:
+            raise ClientError(
+                _extract_error_detail(body, "Failed to retrieve usage info."),
+                status_code=status_code,
+            )
+        try:
+            data = json.loads(body)
+        except ValueError as exc:
+            raise ClientError("Backend returned invalid JSON on /usage.") from exc
+        if not isinstance(data, dict):
+            raise ClientError("Unexpected /usage payload.")
+        return data
+
     def ask(
         self,
         token: str,
